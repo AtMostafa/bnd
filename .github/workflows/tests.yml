@@ -19,6 +19,8 @@ jobs:
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
 
       - name: Install base package and pytest (without processing extra)
         run: |
@@ -41,6 +43,8 @@ jobs:
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
 
       - name: Install processing and dev dependencies (fresh resolution)
         run: |
