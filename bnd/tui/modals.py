@@ -458,6 +458,13 @@ Actions (act on selection, or highlighted item / open session)
 General
   ?                  Toggle this help dialog
   q                  Quit
+
+Flags column
+  L / R / L+R        Present Locally only, Remotely only, or Both
+  ep                 SpikeGLX ephys gate folder (*_g?)
+  ks                 Kilosort output folder (*_ksort)
+  nwb                NWB file (*.nwb)
+  pyal               Pyaldata file (*_pyaldata*.mat)
 """
 
     def compose(self) -> ComposeResult:

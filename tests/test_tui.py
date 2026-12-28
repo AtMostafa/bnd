@@ -322,9 +322,11 @@ def test_tui_modals_and_preview(rich_config):
         async with app.run_test(size=(120, 36)) as pilot:
             await _wait_for_workers(pilot, app)
 
-            # Help modal
+            # Help modal (includes Flags legend)
             await pilot.press("question_mark")
             assert isinstance(app.screen, HelpModal)
+            for token in ("Flags column", "L / R / L+R", "ep", "ks", "nwb", "pyal"):
+                assert token in HelpModal.HELP_TEXT
             await pilot.press("escape")
 
             # Download options modal
