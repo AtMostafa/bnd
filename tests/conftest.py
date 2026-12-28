@@ -42,5 +42,6 @@ def config(tmp_path):
         patch("bnd.config._load_config", return_value=cfg),
         patch("bnd.resolve._load_config", return_value=cfg),
         patch("bnd.cli._load_config", return_value=cfg),
+        patch("bnd.pipeline.cli._load_config", return_value=cfg),
     ):
         yield cfg

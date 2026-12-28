@@ -1,6 +1,6 @@
 import re
 from datetime import datetime
-from importlib.metadata import metadata, version
+from importlib.metadata import PackageNotFoundError, metadata, version
 from pathlib import Path
 
 import typer
@@ -22,10 +22,14 @@ def get_repo_url() -> str | None:
     """
     Returns the upstream repo URL from package metadata, if available.
     """
+    try:
+        urls = metadata("bnd").get_all("Project-URL") or []
+    except PackageNotFoundError:
+        return None
     return next(
         (
             url.split(", ", 1)[1]
-            for url in metadata("bnd").get_all("Project-URL") or []
+            for url in urls
             if url.startswith("Repository")
         ),
         None,

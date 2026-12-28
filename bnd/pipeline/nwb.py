@@ -5,7 +5,7 @@ import numpy as np
 from rich import print
 
 from ..logger import set_logging
-from ..config import _load_config
+from ..config import Config, _load_config
 from .kilosort import run_kilosort_on_session
 from .nwbtools.anipose_interface import AniposeInterface
 from .nwbtools.beneuro_converter import BeNeuroConverter
@@ -14,18 +14,17 @@ from .nwbtools.multiprobe_kilosort_interface import (
 )
 
 logger = set_logging(__name__)
-config = _load_config()
 
 
 def _try_adding_kilosort_to_source_data(
     source_data: dict, session_path: Path, custom_map: bool
 ) -> None:
     if any(session_path.glob("**/spike_times.npy")) and any(
-        config.get_subdirectories_from_pattern(session_path, "*_ksort")
+        Config.get_subdirectories_from_pattern(session_path, "*_ksort")
     ):
         # Check if there is more than one recording
         ksorted_folders = sorted(
-            config.get_subdirectories_from_pattern(
+            Config.get_subdirectories_from_pattern(
                 session_path / f"{session_path.name}_ksort", "*_g?"
             )
         )
@@ -60,7 +59,7 @@ def _try_adding_kilosort_to_source_data(
         except Exception as e:
             logger.warning(f"Problem loading Kilosort data: {str(e)}")
 
-    elif len(config.get_subdirectories_from_pattern(session_path, "*_g?")) > 0:
+    elif len(Config.get_subdirectories_from_pattern(session_path, "*_g?")) > 0:
         # if there's no kilosort output found,
         # check if there could be one because the raw data exists
         logger.warning(

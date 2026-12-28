@@ -105,7 +105,7 @@ def pipeline_stubs():
     stubs["bnd.pipeline.kilosort"].run_kilosort_on_session = MagicMock()
     stubs["bnd.pipeline.kilosort"].needs_kilosort = MagicMock(return_value=True)
 
-    with patch.dict(sys.modules, stubs), patch("bnd.cli._check_processing_dependencies"):
+    with patch.dict(sys.modules, stubs), patch("bnd.pipeline.cli._check_processing_dependencies"):
         sys.modules.pop("bnd.pipeline.batch", None)
         yield {name.rsplit(".", 1)[1]: mod for name, mod in stubs.items()}
 

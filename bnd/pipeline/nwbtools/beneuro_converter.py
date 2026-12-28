@@ -7,7 +7,7 @@ from neuroconv.datainterfaces import SpikeGLXRecordingInterface  # PhySortingInt
 from neuroconv.tools.signal_processing import get_rising_frames_from_ttl
 
 from ...logger import set_logging
-from ...config import _load_config
+from ...config import Config
 from .anipose_interface import AniposeInterface
 from .multiprobe_kilosort_interface import (
     MultiProbeKiloSortInterface,
@@ -15,7 +15,6 @@ from .multiprobe_kilosort_interface import (
 from .pycontrol_interface import PyControlInterface
 
 logger = set_logging(__name__)
-config = _load_config()
 
 
 def chunked_first_rise(memmap_array: np.memmap, chunk_size: int = 1_000):
@@ -108,7 +107,7 @@ class BeNeuroConverter(NWBConverter):
             raw_session_path = Path(
                 self.data_interface_objects["PyControl"].source_data["file_path"]
             )
-            spikeglx_output_folder_path = config.get_subdirectories_from_pattern(
+            spikeglx_output_folder_path = Config.get_subdirectories_from_pattern(
                 raw_session_path, "*_g?"
             )
 

@@ -1,0 +1,52 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  base:
+    name: Base install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install base package and pytest (without processing extra)
+        run: |
+          uv venv
+          uv pip install . pytest
+
+      - name: Run tests on lightweight base install
+        run: uv run --no-sync pytest
+
+  processing:
+    name: Processing install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install processing and dev dependencies
+        run: uv sync --extra dev
+
+      - name: Run test suite
+        run: uv run pytest
+
+      - name: Verify processing modules import cleanly without config
+        run: uv run python -c "import bnd.pipeline.kilosort, bnd.pipeline.nwb, bnd.pipeline.pyaldata, bnd.pipeline.batch"
