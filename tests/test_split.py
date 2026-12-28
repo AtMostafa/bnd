@@ -33,7 +33,8 @@ def test_base_imports_do_not_pull_processing_deps():
     code = (
         "import sys; "
         "import bnd, bnd.cli, bnd.config, bnd.data_transfer, bnd.display, "
-        "bnd.resolve, bnd.pipeline, bnd.pipeline.cli, bnd.pipeline.kilosort; "
+        "bnd.resolve, bnd.pipeline, bnd.pipeline.cli, bnd.pipeline.kilosort, "
+        "bnd.tui, bnd.tui.scanner, bnd.tui.actions, bnd.tui.app; "
         f"loaded = sorted(m for m in {PROCESSING_MODULES!r} if m in sys.modules); "
         "assert not loaded, f'Unexpected processing imports: {loaded}'"
     )

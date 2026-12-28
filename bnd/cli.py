@@ -1,5 +1,6 @@
 import platform
 import subprocess
+import sys
 from pathlib import Path
 from typing import Annotated, Optional
 
@@ -38,8 +39,9 @@ def _version_callback(show_version: bool) -> None:
         raise typer.Exit()
 
 
-@app.callback()
+@app.callback(invoke_without_command=True)
 def main(
+    ctx: typer.Context,
     version: bool = typer.Option(
         False,
         "--version",
@@ -49,7 +51,14 @@ def main(
         help="Show the bnd version and exit.",
     ),
 ) -> None:
-    pass
+    if ctx.invoked_subcommand is not None:
+        return
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        from .tui import launch_tui
+
+        launch_tui()
+    else:
+        typer.echo(ctx.get_help())
 
 
 # ================================== Data Transfer ========================================

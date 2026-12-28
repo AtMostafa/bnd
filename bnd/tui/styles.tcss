@@ -1,0 +1,167 @@
+Screen {
+    layout: vertical;
+}
+
+#top-bar {
+    height: 1;
+    background: $primary-background;
+    color: $text;
+    padding: 0 1;
+}
+
+#panes {
+    height: 1fr;
+    layout: horizontal;
+}
+
+DataPane {
+    width: 1fr;
+    height: 1fr;
+    border: solid $surface-lighten-2;
+    padding: 0;
+}
+
+DataPane.active-pane {
+    border: heavy $accent;
+}
+
+.pane-header {
+    height: 1;
+    background: $surface;
+    color: $text-muted;
+    padding: 0 1;
+    text-style: bold;
+}
+
+DataPane.active-pane .pane-header {
+    background: $accent-darken-2;
+    color: $text;
+}
+
+.pane-filter {
+    height: 1;
+    border: none;
+    padding: 0 1;
+    background: $surface-darken-1;
+}
+
+.pane-filter.hidden {
+    display: none;
+}
+
+.pane-status {
+    height: 1fr;
+    content-align: center middle;
+    text-align: center;
+    padding: 1 2;
+    color: $text-muted;
+}
+
+.pane-status.hidden {
+    display: none;
+}
+
+.pane-table {
+    height: 1fr;
+}
+
+.pane-table.hidden {
+    display: none;
+}
+
+#selection-bar {
+    height: 1;
+    background: $surface;
+    color: $text;
+    padding: 0 1;
+}
+
+/* ---------------- Modals ---------------- */
+
+ModalScreen {
+    align: center middle;
+}
+
+.modal-box {
+    width: 68;
+    max-width: 92%;
+    height: auto;
+    max-height: 90%;
+    overflow-y: auto;
+    background: $surface;
+    border: heavy $accent;
+    padding: 1 2;
+}
+
+.modal-box-wide {
+    width: 92;
+    max-width: 96%;
+    height: 85%;
+    background: $surface;
+    border: heavy $accent;
+    padding: 1 2;
+}
+
+.modal-title {
+    text-style: bold;
+    color: $accent;
+    margin-bottom: 1;
+}
+
+.modal-subtitle {
+    color: $text-muted;
+    margin-bottom: 1;
+}
+
+.modal-warning {
+    color: $error;
+    text-style: bold;
+    margin-bottom: 1;
+}
+
+.modal-ok {
+    color: $success;
+    margin-bottom: 1;
+}
+
+.modal-note {
+    color: $warning;
+    margin-bottom: 1;
+}
+
+.modal-row {
+    height: auto;
+    margin-bottom: 1;
+    align-vertical: middle;
+}
+
+.modal-label {
+    width: 22;
+    padding-top: 1;
+}
+
+.modal-input {
+    width: 1fr;
+}
+
+.modal-buttons {
+    height: auto;
+    align-horizontal: right;
+    margin-top: 1;
+}
+
+.modal-buttons Button {
+    margin-left: 1;
+}
+
+#preview-scroll {
+    height: 1fr;
+    border: solid $surface-lighten-2;
+    padding: 0 1;
+    margin-bottom: 1;
+}
+
+#help-scroll {
+    height: 1fr;
+    margin-bottom: 1;
+}
