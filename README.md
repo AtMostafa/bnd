@@ -111,6 +111,17 @@ If you want specific things during your pipeline (e.g., dont run kilosort, use a
 
 ## API
 
+## Interactive Browser
+
+### `bnd`
+
+Run `bnd` with no arguments in an interactive terminal to launch the dual-pane (`nnn`-inspired) browser for your local and remote `raw/` folders. Both panes stay linked to the same animal/session path so you can compare local vs. remote contents, view file and local folder sizes, mark sessions with `Space`, and trigger actions without typing session names.
+
+Key shortcuts:
+- **Navigate:** `j`/`k` or `↑`/`↓` move, `l`/`Enter`/`→` open (or preview text/`.meta` files), `h`/`Backspace`/`←` go up, `Tab` switch Local/Remote pane, `/` live filter, `r` refresh
+- **Select:** `Space` toggle selection on animal/session, `a` toggle select all, `Esc` clear filter / selections
+- **Actions:** `d` download (`dl`), `L` download light (`dl-light`), `u` upload (`up`), `p` pipeline (`to-pyal`, `to-nwb`, `ksort`, `ks`), `x` local cleanup (lighten or delete), `y`/`Y` copy name(s)/path(s), `v` preview file, `s` compute remote folder size on demand, `?` help, `q` quit
+
 ## Config
 
 ### `bnd --version` / `bnd -v`

@@ -16,9 +16,10 @@ classifiers = [
 ]
 
 dependencies = [
-    # -- CLI (lightweight base) ----------------------------------------------
+    # -- CLI & TUI (lightweight base) ----------------------------------------
     "typer>=0.9",
     "rich",
+    "textual>=1.0",
 ]
 
 [project.optional-dependencies]
