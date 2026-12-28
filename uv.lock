@@ -52,7 +52,7 @@ wheels = [
 
 [[package]]
 name = "bnd"
-version = "0.2.3"
+version = "0.2.4"
 source = { editable = "." }
 dependencies = [
     { name = "rich" },
