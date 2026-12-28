@@ -52,7 +52,7 @@ wheels = [
 
 [[package]]
 name = "bnd"
-version = "0.2.1"
+version = "0.2.3"
 source = { editable = "." }
 dependencies = [
     { name = "rich" },
@@ -78,6 +78,7 @@ dev = [
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "scipy", version = "1.18.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "six" },
     { name = "spikeinterface" },
 ]
 processing = [
@@ -97,6 +98,7 @@ processing = [
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "scipy", version = "1.18.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "six" },
     { name = "spikeinterface" },
 ]
 
@@ -116,6 +118,7 @@ requires-dist = [
     { name = "pytz", marker = "extra == 'processing'" },
     { name = "rich" },
     { name = "scipy", marker = "extra == 'processing'" },
+    { name = "six", marker = "extra == 'processing'" },
     { name = "spikeinterface", marker = "extra == 'processing'", specifier = ">=0.104.7,<0.105" },
     { name = "typer", specifier = ">=0.9" },
 ]

@@ -45,6 +45,9 @@ processing = [
     "pydantic",
     "python-dateutil",
     "pytz",
+    # spikeinterface.core.core_tools.read_python imports `six` without declaring it,
+    # and python-dateutil>=4.0 no longer pulls `six` in transitively.
+    "six",
 ]
 dev = [
     "pytest",

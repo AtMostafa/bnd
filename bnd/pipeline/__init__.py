@@ -22,6 +22,7 @@ PROCESSING_MODULES: tuple[str, ...] = (
     "scipy",
     "pydantic",
     "dateutil",
+    "six",
 )
 
 _DEFAULT_REPO_URL = "https://github.com/AtMostafa/bnd"
