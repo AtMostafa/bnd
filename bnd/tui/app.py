@@ -83,6 +83,8 @@ class BndApp(App[str | None]):
         self._cleanup_cancel = threading.Event()
         self._cleanup_gen: int = 0
         self._cleanup_in_progress: bool = False
+        self._preview_gen: int = 0
+        self._preview_in_progress: bool = False
 
     def compose(self) -> ComposeResult:
         yield Static("", id="top-bar")
@@ -138,9 +140,16 @@ class BndApp(App[str | None]):
         self._cleanup_in_progress = False
         return was_running
 
+    def _cancel_preview(self) -> bool:
+        was_running = self._preview_in_progress
+        self._preview_gen += 1
+        self._preview_in_progress = False
+        return was_running
+
     def navigate_to(self, rel_path: Path, *, highlight: str | None = None) -> None:
         """Always-linked navigation: move both Local and Remote panes together."""
         self._cancel_cleanup_audit()
+        self._cancel_preview()
         self.rel_path = rel_path
         self.local_pane.load_directory(rel_path, highlight=highlight)
         self.remote_pane.load_directory(rel_path, highlight=highlight)
@@ -258,6 +267,9 @@ class BndApp(App[str | None]):
         if self._cancel_cleanup_audit():
             self.notify("Cancelled cleanup audit.")
             return
+        if self._cancel_preview():
+            self.notify("Cancelled file preview.")
+            return
         if self.active_pane.clear_filter():
             return
         self.active_pane.clear_selections()
@@ -285,6 +297,7 @@ class BndApp(App[str | None]):
 
     def _run_suspended(self, fn: Callable[[], None]) -> None:
         self._cancel_cleanup_audit()
+        self._cancel_preview()
         self.local_pane.cancel_workers()
         self.remote_pane.cancel_workers()
         with self.suspend():
@@ -490,7 +503,22 @@ class BndApp(App[str | None]):
         self._open_preview(entry.path)
 
     def _open_preview(self, path: Path) -> None:
+        self._preview_gen += 1
+        gen = self._preview_gen
+        self._preview_in_progress = True
+        self._preview_worker(path, gen)
+
+    @work(thread=True, exclusive=False)
+    def _preview_worker(self, path: Path, gen: int) -> None:
         ok, content = read_file_preview(path)
+        if gen != self._preview_gen:
+            return
+        self.call_from_thread(self._on_preview_loaded, path, ok, content, gen)
+
+    def _on_preview_loaded(self, path: Path, ok: bool, content: str, gen: int) -> None:
+        if gen != self._preview_gen:
+            return
+        self._preview_in_progress = False
         if not ok:
             self.notify(content, severity="warning")
             return

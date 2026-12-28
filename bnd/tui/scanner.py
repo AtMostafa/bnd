@@ -504,7 +504,7 @@ def audit_session_sync(
             return SessionSyncResult(False, 0, [], [], cancelled=True)
         remote_file = config.convert_to_remote(local_file)
         try:
-            remote_stat = remote_file.stat()
+            remote_stat = remote_file.lstat()
         except FileNotFoundError:
             missing.append(local_file)
         except OSError:
@@ -542,7 +542,10 @@ def read_file_preview(path: Path, *, max_bytes: int = 65_536) -> tuple[bool, str
         return (False, f"Binary file ({path.suffix}) — preview not supported.")
 
     try:
-        file_size = path.stat().st_size
+        st = path.stat()
+        if not stat.S_ISREG(st.st_mode):
+            return (False, "Not a regular file — preview not supported.")
+        file_size = st.st_size
         with open(path, "rb") as f:
             sample = f.read(max_bytes)
     except OSError as exc:

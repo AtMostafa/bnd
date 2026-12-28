@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import threading
 from pathlib import Path
 from unittest.mock import patch
@@ -155,6 +156,35 @@ def test_read_file_preview_text_and_binary(rich_config):
     ok_bin, msg = read_file_preview(rich_config.get_local_session_path(A1) / "raw.bin")
     assert ok_bin is False
     assert "Binary" in msg
+
+    # Non-regular paths (directories and FIFOs) are rejected before open()
+    ok_dir, msg_dir = read_file_preview(rich_config.get_local_session_path(A1))
+    assert ok_dir is False
+    assert "Not a regular file" in msg_dir
+
+    if hasattr(os, "mkfifo"):
+        fifo = rich_config.get_local_session_path(A1) / "pipe.txt"
+        os.mkfifo(fifo)
+        ok_fifo, msg_fifo = read_file_preview(fifo)
+        assert ok_fifo is False
+        assert "Not a regular file" in msg_fifo
+
+
+def test_audit_rejects_remote_symlink_to_local(rich_config):
+    local_notes = rich_config.get_local_session_path(A1) / "notes.txt"
+    remote_notes = rich_config.get_remote_session_path(A1) / "notes.txt"
+    remote_notes.unlink()
+    try:
+        remote_notes.symlink_to(local_notes)
+    except OSError:
+        pytest.skip("Symlink creation not permitted in this environment")
+
+    res = audit_session_sync(rich_config, A1)
+    assert res.remote_reachable is True
+    assert [p.name for p in res.mismatched_on_remote] == ["notes.txt"]
+    audit = audit_local_cleanup(rich_config, [A1])
+    assert audit is not None
+    assert audit.can_lighten is False
 
 
 def test_find_unsynced_local_files(rich_config):
@@ -313,6 +343,40 @@ def test_tui_cleanup_audit_runs_async_and_can_be_cancelled(rich_config):
                 gate.set()
                 await _wait_for_workers(pilot, app)
                 assert not isinstance(app.screen, CleanupModal)
+
+    asyncio.run(scenario())
+
+
+def test_tui_preview_runs_async_and_can_be_cancelled(rich_config):
+    gate = threading.Event()
+    started = threading.Event()
+    real_preview = read_file_preview
+
+    def slow_preview(path):
+        started.set()
+        gate.wait(timeout=5)
+        return real_preview(path)
+
+    async def scenario():
+        app = BndApp(rich_config)
+        with patch("bnd.tui.app.read_file_preview", side_effect=slow_preview):
+            async with app.run_test(size=(120, 36)) as pilot:
+                await _wait_for_workers(pilot, app)
+                await pilot.press("l")
+                await _wait_for_workers(pilot, app)
+                await pilot.press("j", "l")  # enter A1
+                await _wait_for_workers(pilot, app)
+                await pilot.press("j", "v")  # preview notes.txt
+                await pilot.pause()
+                assert started.is_set()
+                assert not isinstance(app.screen, FilePreviewModal)
+
+                # Cancel pending preview with Esc before read finishes
+                await pilot.press("escape")
+                await pilot.pause()
+                gate.set()
+                await _wait_for_workers(pilot, app)
+                assert not isinstance(app.screen, FilePreviewModal)
 
     asyncio.run(scenario())
 
@@ -573,6 +637,7 @@ def test_tui_modals_and_preview(rich_config):
             await _wait_for_workers(pilot, app)
             # Rows: .., notes.txt, raw.bin
             await pilot.press("j", "v")  # preview notes.txt
+            await _wait_for_workers(pilot, app)
             assert isinstance(app.screen, FilePreviewModal)
             await pilot.press("escape")
 
