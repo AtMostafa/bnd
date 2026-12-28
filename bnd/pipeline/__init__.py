@@ -2,18 +2,53 @@
 Pipeline package
 """
 
+from importlib.util import find_spec
 
-def _check_processing_dependencies():
-    try:
-        from .kilosort import run_kilosort_on_session
-        from .nwb import run_nwb_conversion
-        from .pyaldata import run_pyaldata_conversion
-    except ImportError as e:
-        raise ImportError(
-            f"Missing processing dependencies: {e}.\n"
-            "Install them with:\n"
-            '  uv tool install --reinstall "bnd[processing] @ git+https://github.com/BeNeuroLab/bnd.git"\n'
-            "or:\n"
-            '  pip install "bnd[processing]"'
-        ) from e
-    return
+import typer
+from rich import print
+
+from ..config import get_repo_url
+
+# Top-level import names provided by the `bnd[processing]` extra.
+PROCESSING_MODULES: tuple[str, ...] = (
+    "pynwb",
+    "ndx_pose",
+    "neuroconv",
+    "h5py",
+    "spikeinterface",
+    "probeinterface",
+    "numpy",
+    "pandas",
+    "scipy",
+    "pydantic",
+    "dateutil",
+    "six",
+)
+
+_DEFAULT_REPO_URL = "https://github.com/AtMostafa/bnd"
+
+
+def missing_processing_dependencies(
+    modules: tuple[str, ...] = PROCESSING_MODULES,
+) -> list[str]:
+    """Return any required processing modules that are not importable."""
+    return [mod for mod in modules if find_spec(mod) is None]
+
+
+def _check_processing_dependencies(
+    modules: tuple[str, ...] = PROCESSING_MODULES,
+) -> None:
+    """Exit cleanly with an install hint if `bnd[processing]` dependencies are missing."""
+    missing = missing_processing_dependencies(modules)
+    if not missing:
+        return
+
+    repo_url = (get_repo_url() or _DEFAULT_REPO_URL).rstrip("/")
+    print(
+        f"[red]Missing processing dependencies: {', '.join(missing)}.[/]\n"
+        "Install the processing extra with:\n"
+        f'  uv tool install --reinstall "bnd\\[processing] @ git+{repo_url}.git"\n'
+        "or:\n"
+        '  pip install "bnd\\[processing]"'
+    )
+    raise typer.Exit(code=1)

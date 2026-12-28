@@ -5,7 +5,7 @@ import numpy as np
 from rich import print
 
 from ..logger import set_logging
-from ..config import _load_config
+from ..config import Config, _load_config
 from .kilosort import run_kilosort_on_session
 from .nwbtools.anipose_interface import AniposeInterface
 from .nwbtools.beneuro_converter import BeNeuroConverter
@@ -14,21 +14,25 @@ from .nwbtools.multiprobe_kilosort_interface import (
 )
 
 logger = set_logging(__name__)
-config = _load_config()
 
 
 def _try_adding_kilosort_to_source_data(
     source_data: dict, session_path: Path, custom_map: bool
-) -> None:
+) -> int | None:
     if any(session_path.glob("**/spike_times.npy")) and any(
-        config.get_subdirectories_from_pattern(session_path, "*_ksort")
+        Config.get_subdirectories_from_pattern(session_path, "*_ksort")
     ):
         # Check if there is more than one recording
         ksorted_folders = sorted(
-            config.get_subdirectories_from_pattern(
+            Config.get_subdirectories_from_pattern(
                 session_path / f"{session_path.name}_ksort", "*_g?"
             )
         )
+        if not ksorted_folders:
+            raise FileNotFoundError(
+                f"Found Kilosort output in {session_path}, but no recording folders "
+                f"matching '{session_path.name}_ksort/*_g?'."
+            )
         if len(ksorted_folders) > 1:
             while True:
                 user_input = input(
@@ -41,26 +45,21 @@ def _try_adding_kilosort_to_source_data(
                     break
                 except Exception as e:
                     print(f"Invalid input: {e}. Enter a valid integer")
-        elif len(ksorted_folders) == 1:
+        else:
             ksorted_folder_path = ksorted_folders[0]
 
-        # Attempt to wrap interface
-        try:
-            # TODO: Add custom map options
-            MultiProbeKiloSortInterface(ksorted_folder_path, custom_map)
-            source_data.update(
-                Kilosort={
-                    "ksorted_folder_path": ksorted_folder_path,  # For neuroconv consistency
-                    "custom_map": custom_map,
-                }
-            )
-            return int(user_input) if len(ksorted_folders) > 1 else None
+        # Validate that Kilosort output can be loaded; fail loudly instead of silently dropping spikes.
+        # TODO: Add custom map options
+        MultiProbeKiloSortInterface(ksorted_folder_path, custom_map)
+        source_data.update(
+            Kilosort={
+                "ksorted_folder_path": ksorted_folder_path,  # For neuroconv consistency
+                "custom_map": custom_map,
+            }
+        )
+        return int(user_input) if len(ksorted_folders) > 1 else None
 
-        # warn if we can't read it
-        except Exception as e:
-            logger.warning(f"Problem loading Kilosort data: {str(e)}")
-
-    elif len(config.get_subdirectories_from_pattern(session_path, "*_g?")) > 0:
+    elif len(Config.get_subdirectories_from_pattern(session_path, "*_g?")) > 0:
         # if there's no kilosort output found,
         # check if there could be one because the raw data exists
         logger.warning(
@@ -69,7 +68,7 @@ def _try_adding_kilosort_to_source_data(
     else:
         logger.warning("No ephys or kilosort data found")
 
-    return
+    return None
 
 
 def _try_adding_anipose_to_source_data(source_data: dict, session_path: Path):

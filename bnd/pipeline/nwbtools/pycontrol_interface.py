@@ -22,6 +22,26 @@ from .pycontrol_data_import import Event, Print, Session, State
 logger = set_logging(__name__)
 
 
+def _coerce_print_values(values: list) -> list[int] | list[float] | list[str]:
+    """Coerce a print event's values to a single homogeneous type for HDF5/NWB.
+
+    `Session._set_print_data` parses whole numbers as `int` and everything else
+    (including floats like `"0.5"`) as `str`. Passing a mixed-type list to PyNWB
+    crashes `hdmf`'s HDF5 writer because it infers the dataset dtype from the
+    first element only (and `[int, float]` would silently truncate floats to int).
+    """
+    if not values:
+        return values
+
+    if all(isinstance(v, int) and not isinstance(v, bool) for v in values):
+        return values
+
+    try:
+        return [float(v) for v in values]
+    except (ValueError, TypeError):
+        return [str(v) for v in values]
+
+
 class PyControlInterface(BaseTemporalAlignmentInterface):
     def __init__(self, file_path: FilePath):
         super().__init__(file_path=file_path)
@@ -152,9 +172,12 @@ class PyControlInterface(BaseTemporalAlignmentInterface):
         print_events = BehavioralEvents(name="print_events")
 
         for print_item in self.session.print_items:
+            values = _coerce_print_values(
+                [it.value for it in self.session.print_data if it.name == print_item]
+            )
             print_events.create_timeseries(
                 name=print_item,
-                data=[it.value for it in self.session.print_data if it.name == print_item],
+                data=values,
                 timestamps=[
                     float(it.time)
                     for it in self.session.print_data

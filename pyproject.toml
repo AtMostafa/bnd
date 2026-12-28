@@ -4,11 +4,11 @@ build-backend = "hatchling.build"
 
 [project]
 name = "bnd"
-version = "0.2.3"
+version = "0.2.4"
 description = "Behavioural & neural data pipeline CLI"
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.10"
+requires-python = ">=3.10,<3.14"
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: MIT License",
@@ -45,6 +45,9 @@ processing = [
     "pydantic",
     "python-dateutil",
     "pytz",
+    # spikeinterface.core.core_tools.read_python imports `six` without declaring it,
+    # and python-dateutil>=4.0 no longer pulls `six` in transitively.
+    "six",
 ]
 dev = [
     "pytest",
