@@ -59,8 +59,8 @@ def rich_config(tmp_path):
         (remote_raw / s[:4] / s).mkdir(parents=True)
 
     # Populate A1 (synced on both sides)
-    (local_raw / "M001" / A1 / "notes.txt").write_text("hello world\nline 2\n")
-    (remote_raw / "M001" / A1 / "notes.txt").write_text("hello world\nline 2\n")
+    (local_raw / "M001" / A1 / "notes.txt").write_text("hello world\nline 2\n", newline="\n")
+    (remote_raw / "M001" / A1 / "notes.txt").write_text("hello world\nline 2\n", newline="\n")
     (local_raw / "M001" / A1 / "raw.bin").write_bytes(b"\x00\x01\x02\x03" * 256)
     (remote_raw / "M001" / A1 / "raw.bin").write_bytes(b"\x00\x01\x02\x03" * 256)
 
