@@ -8,4 +8,6 @@ def launch_tui() -> None:
     config = _load_config()
     from .app import BndApp
 
-    BndApp(config).run()
+    output = BndApp(config).run()
+    if output:
+        print(output)

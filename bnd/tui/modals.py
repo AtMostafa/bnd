@@ -451,7 +451,7 @@ Actions (act on selection, or highlighted item / open session)
   u                  Upload (bnd up)
   p                  Pipeline menu (to-pyal, to-nwb, ksort, ks)
   x                  Local disk cleanup (lighten or delete local copy)
-  y / Y              Copy target name(s) / full path(s) to clipboard
+  y / Y              Print target name(s) / full path(s) to terminal and quit
   v                  Preview highlighted text/.meta file
   s                  Compute highlighted remote folder size on demand
 

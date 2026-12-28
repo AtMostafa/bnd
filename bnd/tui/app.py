@@ -15,7 +15,6 @@ from ..config import Config, get_version
 from ..pipeline import missing_processing_dependencies
 from .actions import (
     audit_local_cleanup,
-    copy_to_clipboard,
     extract_targets,
     run_cleanup_delete,
     run_cleanup_lighten,
@@ -37,7 +36,7 @@ from .pane import DataPane
 from .scanner import EntryKind, read_file_preview
 
 
-class BndApp(App[None]):
+class BndApp(App[str | None]):
     """nnn-inspired always-linked dual-pane browser for local & remote bnd data."""
 
     CSS_PATH = "styles.tcss"
@@ -64,8 +63,8 @@ class BndApp(App[None]):
         Binding("u", "upload", "up", show=True),
         Binding("p", "pipeline", "Pipeline", show=True),
         Binding("x", "cleanup", "Clean", show=True),
-        Binding("y", "copy_names", "Copy", show=True),
-        Binding("Y", "copy_paths", "Copy path", show=False),
+        Binding("y", "print_names", "Print", show=True),
+        Binding("Y", "print_paths", "Print path", show=False),
         Binding("v", "preview_file", "Preview", show=False),
         Binding("s", "remote_size", "Size", show=False),
         Binding("question_mark", "show_help", "Help", show=True),
@@ -394,7 +393,7 @@ class BndApp(App[None]):
 
         self.push_screen(CleanupModal(audit), _on_close)
 
-    def action_copy_names(self) -> None:
+    def action_print_names(self) -> None:
         if self._is_typing_in_input():
             return
         targets = self._current_targets()
@@ -403,16 +402,11 @@ class BndApp(App[None]):
             if entry is not None and entry.kind != EntryKind.PARENT:
                 targets = [entry.name.rstrip("/")]
         if not targets:
-            self.notify("Nothing to copy.", severity="warning")
+            self.notify("Nothing to print.", severity="warning")
             return
-        text = " ".join(targets)
-        ok, via = copy_to_clipboard(text, app=self)
-        if ok:
-            self.notify(f"Copied {len(targets)} item(s) via {via}.")
-        else:
-            self.notify(f"Copy failed: {via}", severity="error")
+        self.exit(" ".join(targets))
 
-    def action_copy_paths(self) -> None:
+    def action_print_paths(self) -> None:
         if self._is_typing_in_input():
             return
         pane = self.active_pane
@@ -431,14 +425,9 @@ class BndApp(App[None]):
             elif pane.rel_path.parts:
                 paths.append(str(pane.root_raw / pane.rel_path))
         if not paths:
-            self.notify("Nothing to copy.", severity="warning")
+            self.notify("Nothing to print.", severity="warning")
             return
-        text = "\n".join(paths)
-        ok, via = copy_to_clipboard(text, app=self)
-        if ok:
-            self.notify(f"Copied {len(paths)} path(s) via {via}.")
-        else:
-            self.notify(f"Copy failed: {via}", severity="error")
+        self.exit("\n".join(paths))
 
     def action_preview_file(self) -> None:
         if self._is_typing_in_input():
