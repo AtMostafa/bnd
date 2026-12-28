@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from pathlib import Path
 from unittest.mock import patch
 
@@ -31,6 +32,7 @@ from bnd.tui.modals import (
 from bnd.tui.scanner import (
     BrowserEntry,
     EntryKind,
+    audit_session_sync,
     detect_session_badges,
     dir_size_bytes,
     find_unsynced_local_files,
@@ -207,6 +209,133 @@ def test_run_cleanup_lighten_refuses_unsynced_without_upload(rich_config):
         run_cleanup_lighten(rich_config, [A2], upload_first=False)
     dl_light.assert_not_called()
     assert (rich_config.get_local_session_path(A2) / "unsynced.txt").exists()
+
+
+def test_audit_detects_truncated_remote_copy_and_blocks_lighten(rich_config):
+    # Truncate remote copy of A1/notes.txt so it exists on remote with fewer bytes
+    (rich_config.get_remote_session_path(A1) / "notes.txt").write_text("short", newline="\n")
+
+    res = audit_session_sync(rich_config, A1)
+    assert res.remote_reachable is True
+    assert res.missing_on_remote == []
+    assert [p.name for p in res.mismatched_on_remote] == ["notes.txt"]
+
+    audit = audit_local_cleanup(rich_config, [A1])
+    assert audit is not None
+    assert audit.total_mismatched == 1
+    assert audit.can_lighten is False
+
+    # Even with upload_first=True, lighten refuses because `upload_session` won't overwrite remote
+    with (
+        patch("bnd.tui.actions._pause_before_return"),
+        patch("bnd.tui.actions.upload_session") as up,
+        patch("bnd.tui.actions.download_session_light") as dl_light,
+    ):
+        run_cleanup_lighten(rich_config, [A1], upload_first=True)
+    up.assert_not_called()
+    dl_light.assert_not_called()
+    assert (rich_config.get_local_session_path(A1) / "notes.txt").read_text() == "hello world\nline 2\n"
+
+
+def test_cleanup_ignores_non_session_sibling_directory(rich_config):
+    # A stray non-session folder under M001 must not crash cleanup resolution
+    (rich_config.LOCAL_PATH / "raw" / "M001" / "backup").mkdir()
+
+    audit_session = audit_local_cleanup(rich_config, [A1])
+    assert audit_session is not None
+    assert audit_session.sessions == [A1]
+
+    audit_animal = audit_local_cleanup(rich_config, ["M001"])
+    assert audit_animal is not None
+    assert audit_animal.sessions == [A1, A2]
+
+
+def test_tui_clears_stale_entries_while_directory_scan_pending(rich_config):
+    gate = threading.Event()
+    real_list = list_pane_entries
+
+    def slow_list(root_raw, counterpart_raw, rel_path, **kwargs):
+        if rel_path == Path("M001"):
+            gate.wait(timeout=5)
+        return real_list(root_raw, counterpart_raw, rel_path, **kwargs)
+
+    async def scenario():
+        app = BndApp(rich_config)
+        with patch("bnd.tui.pane.list_pane_entries", side_effect=slow_list):
+            async with app.run_test(size=(120, 36)) as pilot:
+                await _wait_for_workers(pilot, app)
+                assert app.local_pane.highlighted_entry().name == "M001"
+
+                # Start navigating into M001 while scan is blocked on `gate`
+                await pilot.press("l")
+                await pilot.pause()
+                assert app.rel_path == Path("M001")
+                assert app.local_pane.status == "loading"
+                assert app.local_pane.visible_entries == []
+                assert app.local_pane.highlighted_entry() is None
+                # Actions must not target stale entries from /raw while loading
+                await pilot.press("d")
+                assert not isinstance(app.screen, DownloadOptionsModal)
+
+                # Unblock scan and verify entries appear
+                gate.set()
+                await _wait_for_workers(pilot, app)
+                assert app.local_pane.status == "ok"
+                assert [e.name for e in app.local_pane.visible_entries] == ["..", A1, A2]
+
+    asyncio.run(scenario())
+
+
+def test_tui_cleanup_audit_runs_async_and_can_be_cancelled(rich_config):
+    gate = threading.Event()
+    started = threading.Event()
+    real_audit = audit_local_cleanup
+
+    def slow_audit(cfg, targets, *, cancel_event=None):
+        started.set()
+        gate.wait(timeout=5)
+        return real_audit(cfg, targets, cancel_event=cancel_event)
+
+    async def scenario():
+        app = BndApp(rich_config)
+        with patch("bnd.tui.app.audit_local_cleanup", side_effect=slow_audit):
+            async with app.run_test(size=(120, 36)) as pilot:
+                await _wait_for_workers(pilot, app)
+
+                await pilot.press("x")
+                await pilot.pause()
+                assert started.is_set()
+                assert not isinstance(app.screen, CleanupModal)
+
+                # Cancel the in-flight audit with Esc before it finishes
+                await pilot.press("escape")
+                await pilot.pause()
+                gate.set()
+                await _wait_for_workers(pilot, app)
+                assert not isinstance(app.screen, CleanupModal)
+
+    asyncio.run(scenario())
+
+
+def test_tui_cleanup_modal_blocks_lighten_on_mismatched_remote(rich_config):
+    (rich_config.get_remote_session_path(A1) / "notes.txt").write_text("short", newline="\n")
+
+    async def scenario():
+        app = BndApp(rich_config)
+        async with app.run_test(size=(120, 36)) as pilot:
+            await _wait_for_workers(pilot, app)
+            await pilot.press("l")
+            await _wait_for_workers(pilot, app)
+            await pilot.press("j")  # highlight A1
+            await pilot.press("x")
+            await _wait_for_workers(pilot, app)
+            assert isinstance(app.screen, CleanupModal)
+            assert app.screen.query_one("#mode-lighten").disabled is True
+            assert app.screen.query_one("#mode-delete").value is True
+            assert app.screen.query_one("#typed-confirm-row").display is True
+            await pilot.press("escape")
+
+    asyncio.run(scenario())
 
 
 def test_tui_print_names_and_quit_shared_selection(rich_config):
@@ -430,8 +559,9 @@ def test_tui_modals_and_preview(rich_config):
             assert isinstance(app.screen, PipelineModal)
             await pilot.press("escape")
 
-            # Cleanup modal (cancel focused by default)
+            # Cleanup modal (runs async audit, cancel focused by default)
             await pilot.press("x")
+            await _wait_for_workers(pilot, app)
             assert isinstance(app.screen, CleanupModal)
             assert app.screen.focused.id == "cancel"
             await pilot.press("escape")
@@ -511,6 +641,7 @@ def test_tui_modal_submission_and_cleanup_guardrail(rich_config):
 
                 # Open cleanup modal -> select Delete -> clicking Proceed without 'delete' is blocked
                 await pilot.press("x")
+                await _wait_for_workers(pilot, app)
                 assert isinstance(app.screen, CleanupModal)
                 await pilot.click("#mode-delete")
                 await pilot.click("#confirm")

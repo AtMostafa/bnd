@@ -281,7 +281,7 @@ class CleanupModal(ModalScreen[dict[str, Any] | None]):
 
     def compose(self) -> ComposeResult:
         audit = self.audit
-        can_lighten = audit.remote_reachable
+        can_lighten = audit.can_lighten
         with Vertical(classes="modal-box"):
             yield Static("Local Disk Cleanup", classes="modal-title")
             yield Static(
@@ -294,21 +294,34 @@ class CleanupModal(ModalScreen[dict[str, Any] | None]):
                     "WARNING: Remote storage is unreachable — cannot verify backups!",
                     classes="modal-warning",
                 )
-            elif audit.total_unsynced > 0:
-                yield Static(
-                    f"WARNING: {audit.total_unsynced} local file(s) are NOT on remote!",
-                    classes="modal-warning",
-                )
             else:
-                yield Static(
-                    "All local files exist on remote.",
-                    classes="modal-ok",
-                )
+                if audit.total_mismatched > 0:
+                    yield Static(
+                        f"WARNING: {audit.total_mismatched} local file(s) differ in size/type "
+                        "from remote (`bnd up` will NOT overwrite them)!",
+                        classes="modal-warning",
+                    )
+                if audit.total_missing > 0:
+                    yield Static(
+                        f"WARNING: {audit.total_missing} local file(s) are missing on remote!",
+                        classes="modal-warning",
+                    )
+                if audit.total_unsynced == 0:
+                    yield Static(
+                        "All local files match remote (type & byte size).",
+                        classes="modal-ok",
+                    )
+
+            if not audit.remote_reachable:
+                lighten_note = " (remote offline)"
+            elif audit.total_mismatched > 0:
+                lighten_note = " (blocked: remote mismatch)"
+            else:
+                lighten_note = ""
 
             with RadioSet(id="clean-mode"):
                 yield RadioButton(
-                    "Lighten — replace bulky raw files with dl-light"
-                    + ("" if can_lighten else " (remote offline)"),
+                    f"Lighten — replace bulky raw files with dl-light{lighten_note}",
                     value=can_lighten,
                     disabled=not can_lighten,
                     id="mode-lighten",
@@ -319,7 +332,7 @@ class CleanupModal(ModalScreen[dict[str, Any] | None]):
                     id="mode-delete",
                 )
 
-            if can_lighten and audit.total_unsynced > 0:
+            if can_lighten and audit.total_missing > 0:
                 yield Checkbox(
                     "Upload missing files first (bnd up) before lightening",
                     value=True,
@@ -345,7 +358,7 @@ class CleanupModal(ModalScreen[dict[str, Any] | None]):
         radio = self.query_one("#clean-mode", RadioSet)
         pressed = radio.pressed_button
         if pressed is None or not pressed.id:
-            return "lighten" if self.audit.remote_reachable else "delete"
+            return "lighten" if self.audit.can_lighten else "delete"
         return pressed.id.removeprefix("mode-")
 
     def _sync_confirm_visibility(self) -> None:

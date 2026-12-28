@@ -154,7 +154,16 @@ class DataPane(Vertical):
         self._cancel_event.set()
 
     def load_directory(self, rel_path: Path, *, highlight: str | None = None) -> None:
-        """Load entries at `rel_path` asynchronously without blocking the UI."""
+        """Load entries at `rel_path` asynchronously without blocking the UI.
+
+        Clears stale rows immediately so actions can never target entries from the
+        previous directory while a slow remote scan is in flight.
+        """
+        if highlight is None and rel_path == self.rel_path:
+            current = self.highlighted_entry()
+            if current is not None:
+                highlight = current.name
+
         self._cancel_event.set()
         self._cancel_event = threading.Event()
         self._load_gen += 1
@@ -166,6 +175,16 @@ class DataPane(Vertical):
         self.filter_text = ""
         self.filter_input.value = ""
         self.filter_input.add_class("hidden")
+
+        # Immediately invalidate stale entries and table rows while scanning
+        self.status = "loading"
+        self.all_entries = []
+        self.visible_entries = []
+        self._row_keys.clear()
+        self.table.clear()
+        self.table.add_class("hidden")
+        self.status_view.remove_class("hidden")
+        self.status_view.update("[dim]Loading...[/]")
 
         self._update_header()
         self._scan_directory_worker(rel_path, gen, cancel)
@@ -390,6 +409,13 @@ class DataPane(Vertical):
 
         if filtered:
             table.move_cursor(row=target_row)
+        if (
+            self.has_class("active-pane")
+            and not self.filter_input.has_focus
+            and len(self.app.screen_stack) == 1
+        ):
+            table.focus()
+        self.post_message(self.SelectionChanged(self))
 
     # ---------------- Selection & Cursor helpers ----------------
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import stat
 import threading
 from dataclasses import dataclass
 from datetime import datetime
@@ -428,30 +429,111 @@ def dir_size_bytes(
     return total
 
 
-def find_unsynced_local_files(config: Config, session_name: str) -> tuple[bool, list[Path]]:
-    """Check which local files in `session_name` are missing on `REMOTE_PATH`.
+@dataclass
+class SessionSyncResult:
+    """Single-pass audit comparing a local session's files against its remote copy."""
 
-    Returns `(remote_reachable, unsynced_files)`. When `remote_reachable` is False,
-    every local file is returned as unsynced so callers never assume it is safe to delete.
+    remote_reachable: bool
+    local_bytes: int
+    missing_on_remote: list[Path]
+    mismatched_on_remote: list[Path]
+    cancelled: bool = False
+
+
+def audit_session_sync(
+    config: Config,
+    session_name: str,
+    *,
+    cancel_event: threading.Event | None = None,
+) -> SessionSyncResult:
+    """Walk `session_name` locally once and verify each file exists on remote with matching type & size.
+
+    Distinguishes files missing on remote (uploadable via `bnd up`) from files that already exist
+    on remote with a different type or byte size (which `bnd up` will NOT overwrite).
     """
     local_session = config.get_local_session_path(session_name)
-    if not _is_dir_safe(local_session):
-        return (_is_dir_safe(config.REMOTE_PATH / "raw"), [])
-
-    local_files = [p for p in local_session.rglob("*") if p.is_file()]
     remote_raw = config.REMOTE_PATH / "raw"
-    if not _is_dir_safe(remote_raw):
-        return (False, local_files)
+    if not _is_dir_safe(local_session):
+        return SessionSyncResult(
+            remote_reachable=_is_dir_safe(remote_raw),
+            local_bytes=0,
+            missing_on_remote=[],
+            mismatched_on_remote=[],
+        )
 
-    unsynced: list[Path] = []
-    for local_file in local_files:
+    local_entries: list[tuple[Path, int]] = []
+    local_bytes = 0
+    stack: list[Path] = [local_session]
+    steps = 0
+
+    while stack:
+        if cancel_event is not None and cancel_event.is_set():
+            return SessionSyncResult(False, 0, [], [], cancelled=True)
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    steps += 1
+                    if steps % 64 == 0 and cancel_event is not None and cancel_event.is_set():
+                        return SessionSyncResult(False, 0, [], [], cancelled=True)
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(Path(entry.path))
+                        elif entry.is_file(follow_symlinks=False):
+                            size = entry.stat(follow_symlinks=False).st_size
+                            local_bytes += size
+                            local_entries.append((Path(entry.path), size))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+
+    all_local_paths = [p for p, _ in local_entries]
+    if not _is_dir_safe(remote_raw):
+        return SessionSyncResult(
+            remote_reachable=False,
+            local_bytes=local_bytes,
+            missing_on_remote=all_local_paths,
+            mismatched_on_remote=[],
+        )
+
+    missing: list[Path] = []
+    mismatched: list[Path] = []
+    for idx, (local_file, local_size) in enumerate(local_entries):
+        if idx % 32 == 0 and cancel_event is not None and cancel_event.is_set():
+            return SessionSyncResult(False, 0, [], [], cancelled=True)
         remote_file = config.convert_to_remote(local_file)
         try:
-            if not remote_file.exists():
-                unsynced.append(local_file)
+            remote_stat = remote_file.stat()
+        except FileNotFoundError:
+            missing.append(local_file)
         except OSError:
-            return (False, local_files)
-    return (True, unsynced)
+            return SessionSyncResult(
+                remote_reachable=False,
+                local_bytes=local_bytes,
+                missing_on_remote=all_local_paths,
+                mismatched_on_remote=[],
+            )
+        else:
+            if not stat.S_ISREG(remote_stat.st_mode) or remote_stat.st_size != local_size:
+                mismatched.append(local_file)
+
+    return SessionSyncResult(
+        remote_reachable=True,
+        local_bytes=local_bytes,
+        missing_on_remote=missing,
+        mismatched_on_remote=mismatched,
+    )
+
+
+def find_unsynced_local_files(config: Config, session_name: str) -> tuple[bool, list[Path]]:
+    """Return `(remote_reachable, unsynced_files)` for `session_name`.
+
+    Includes both files missing on remote and files whose remote counterpart differs in
+    type or byte size.
+    """
+    res = audit_session_sync(config, session_name)
+    return (res.remote_reachable, res.missing_on_remote + res.mismatched_on_remote)
 
 
 def read_file_preview(path: Path, *, max_bytes: int = 65_536) -> tuple[bool, str]:

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal
@@ -14,6 +16,7 @@ from textual.widgets import Footer, Input, Static
 from ..config import Config, get_version
 from ..pipeline import missing_processing_dependencies
 from .actions import (
+    CleanupAudit,
     audit_local_cleanup,
     extract_targets,
     run_cleanup_delete,
@@ -77,6 +80,9 @@ class BndApp(App[str | None]):
         self.rel_path: Path = Path(".")
         self.active_side: str = "local"
         self.selected_targets: list[str] = []
+        self._cleanup_cancel = threading.Event()
+        self._cleanup_gen: int = 0
+        self._cleanup_in_progress: bool = False
 
     def compose(self) -> ComposeResult:
         yield Static("", id="top-bar")
@@ -125,8 +131,16 @@ class BndApp(App[str | None]):
         self.remote_pane.set_active(side == "remote")
         self._update_bars()
 
+    def _cancel_cleanup_audit(self) -> bool:
+        was_running = self._cleanup_in_progress
+        self._cleanup_cancel.set()
+        self._cleanup_gen += 1
+        self._cleanup_in_progress = False
+        return was_running
+
     def navigate_to(self, rel_path: Path, *, highlight: str | None = None) -> None:
         """Always-linked navigation: move both Local and Remote panes together."""
+        self._cancel_cleanup_audit()
         self.rel_path = rel_path
         self.local_pane.load_directory(rel_path, highlight=highlight)
         self.remote_pane.load_directory(rel_path, highlight=highlight)
@@ -163,6 +177,8 @@ class BndApp(App[str | None]):
 
     def _current_targets(self) -> list[str]:
         pane = self.active_pane
+        if pane.status == "loading":
+            return list(dict.fromkeys(pane.selected_targets))
         return extract_targets(self.rel_path, pane.selected_targets, pane.highlighted_entry())
 
     # ---------------- Pane message handlers ----------------
@@ -239,6 +255,9 @@ class BndApp(App[str | None]):
         self.active_pane.open_filter()
 
     def action_clear_filter_or_selection(self) -> None:
+        if self._cancel_cleanup_audit():
+            self.notify("Cancelled cleanup audit.")
+            return
         if self.active_pane.clear_filter():
             return
         self.active_pane.clear_selections()
@@ -265,6 +284,7 @@ class BndApp(App[str | None]):
     # ---------------- Suspend & refresh helper ----------------
 
     def _run_suspended(self, fn: Callable[[], None]) -> None:
+        self._cancel_cleanup_audit()
         self.local_pane.cancel_workers()
         self.remote_pane.cancel_workers()
         with self.suspend():
@@ -374,8 +394,39 @@ class BndApp(App[str | None]):
             self.notify("Select or highlight a local animal/session to clean up.", severity="warning")
             return
 
-        audit = audit_local_cleanup(self.config, targets)
-        if not audit.sessions:
+        self._cancel_cleanup_audit()
+        self._cleanup_cancel = threading.Event()
+        gen = self._cleanup_gen
+        cancel = self._cleanup_cancel
+        self._cleanup_in_progress = True
+        self.notify("Auditing local sessions against remote... (Esc to cancel)")
+        self._cleanup_audit_worker(targets, gen, cancel)
+
+    @work(thread=True, exclusive=False)
+    def _cleanup_audit_worker(
+        self, targets: list[str], gen: int, cancel: threading.Event
+    ) -> None:
+        try:
+            audit = audit_local_cleanup(self.config, targets, cancel_event=cancel)
+        except Exception as exc:
+            if not cancel.is_set() and gen == self._cleanup_gen:
+                self.call_from_thread(self._on_cleanup_audit_error, str(exc), gen)
+            return
+        if cancel.is_set() or gen != self._cleanup_gen:
+            return
+        self.call_from_thread(self._on_cleanup_audit_done, audit, gen)
+
+    def _on_cleanup_audit_error(self, message: str, gen: int) -> None:
+        if gen != self._cleanup_gen:
+            return
+        self._cleanup_in_progress = False
+        self.notify(f"Cleanup audit failed: {message}", severity="error")
+
+    def _on_cleanup_audit_done(self, audit: CleanupAudit | None, gen: int) -> None:
+        if gen != self._cleanup_gen:
+            return
+        self._cleanup_in_progress = False
+        if audit is None or not audit.sessions:
             self.notify("No matching local sessions found to clean up.", severity="warning")
             return
 

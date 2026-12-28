@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import shutil
-from dataclasses import dataclass
+import threading
+from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 import typer
 from rich import print as rprint
@@ -13,14 +15,12 @@ from rich import print as rprint
 from ..config import Config
 from ..data_transfer import download_session, download_session_light, upload_session
 from ..pipeline import _check_processing_dependencies
-from ..resolve import last_session, resolve_sessions
+from ..resolve import is_animal, last_session, resolve_sessions
 from .scanner import (
     BrowserEntry,
-    EntryKind,
+    audit_session_sync,
     current_animal,
     current_session,
-    dir_size_bytes,
-    find_unsynced_local_files,
 )
 
 
@@ -29,11 +29,36 @@ class CleanupAudit:
     sessions: list[str]
     total_bytes: int
     remote_reachable: bool
-    unsynced_by_session: dict[str, list[Path]]
+    missing_by_session: dict[str, list[Path]] = field(default_factory=dict)
+    mismatched_by_session: dict[str, list[Path]] = field(default_factory=dict)
+
+    @property
+    def total_missing(self) -> int:
+        return sum(len(files) for files in self.missing_by_session.values())
+
+    @property
+    def total_mismatched(self) -> int:
+        return sum(len(files) for files in self.mismatched_by_session.values())
 
     @property
     def total_unsynced(self) -> int:
-        return sum(len(files) for files in self.unsynced_by_session.values())
+        return self.total_missing + self.total_mismatched
+
+    @property
+    def unsynced_by_session(self) -> dict[str, list[Path]]:
+        combined: dict[str, list[Path]] = {}
+        for session in self.sessions:
+            files = self.missing_by_session.get(session, []) + self.mismatched_by_session.get(
+                session, []
+            )
+            if files:
+                combined[session] = files
+        return combined
+
+    @property
+    def can_lighten(self) -> bool:
+        """Lighten is only safe when remote is reachable and no remote file differs in size/type."""
+        return self.remote_reachable and self.total_mismatched == 0
 
 
 def extract_targets(
@@ -55,39 +80,80 @@ def extract_targets(
     return []
 
 
-def resolve_local_sessions_for_cleanup(config: Config, targets: list[str]) -> list[str]:
-    """Expand animal/session targets into existing local sessions without exiting."""
-    if not targets:
-        return []
+def _is_valid_session_dir(name: str, animal: str, datetime_pattern: str) -> bool:
+    if not name.startswith(f"{animal}_"):
+        return False
     try:
-        return resolve_sessions(targets, remote=False, config=config)
-    except typer.Exit:
-        return []
+        datetime.strptime(name[len(animal) + 1 :], datetime_pattern)
+        return True
+    except ValueError:
+        return False
 
 
-def audit_local_cleanup(config: Config, targets: list[str]) -> CleanupAudit:
-    """Compute local bytes and unsynced-file counts for sessions targeted for cleanup."""
+def resolve_local_sessions_for_cleanup(config: Config, targets: list[str]) -> list[str]:
+    """Expand animal/session targets into existing local sessions without crashing on stray dirs."""
+    resolved: list[str] = []
+    for target in targets:
+        if is_animal(target):
+            animal_dir = config.get_local_animal_path(target)
+            if not animal_dir.is_dir():
+                continue
+            try:
+                subdirs = sorted(
+                    e.name
+                    for e in os.scandir(animal_dir)
+                    if e.is_dir(follow_symlinks=False)
+                    and _is_valid_session_dir(e.name, target, config.datetime_pattern)
+                )
+            except OSError:
+                continue
+            resolved.extend(subdirs)
+        elif len(target) > 4:
+            session_dir = config.get_local_session_path(target)
+            try:
+                if session_dir.is_dir():
+                    resolved.append(target)
+            except OSError:
+                continue
+    return list(dict.fromkeys(resolved))
+
+
+def audit_local_cleanup(
+    config: Config,
+    targets: list[str],
+    *,
+    cancel_event: threading.Event | None = None,
+) -> CleanupAudit | None:
+    """Compute local bytes and missing/mismatched remote files for cleanup targets.
+
+    Returns `None` if cancelled via `cancel_event`.
+    """
     sessions = resolve_local_sessions_for_cleanup(config, targets)
     total_bytes = 0
     remote_reachable = True
-    unsynced_by_session: dict[str, list[Path]] = {}
+    missing_by_session: dict[str, list[Path]] = {}
+    mismatched_by_session: dict[str, list[Path]] = {}
 
     for session in sessions:
-        local_path = config.get_local_session_path(session)
-        size = dir_size_bytes(local_path)
-        if size is not None:
-            total_bytes += size
-        reachable, unsynced = find_unsynced_local_files(config, session)
-        if not reachable:
+        if cancel_event is not None and cancel_event.is_set():
+            return None
+        res = audit_session_sync(config, session, cancel_event=cancel_event)
+        if res.cancelled:
+            return None
+        total_bytes += res.local_bytes
+        if not res.remote_reachable:
             remote_reachable = False
-        if unsynced:
-            unsynced_by_session[session] = unsynced
+        if res.missing_on_remote:
+            missing_by_session[session] = res.missing_on_remote
+        if res.mismatched_on_remote:
+            mismatched_by_session[session] = res.mismatched_on_remote
 
     return CleanupAudit(
         sessions=sessions,
         total_bytes=total_bytes,
         remote_reachable=remote_reachable,
-        unsynced_by_session=unsynced_by_session,
+        missing_by_session=missing_by_session,
+        mismatched_by_session=mismatched_by_session,
     )
 
 
@@ -219,16 +285,29 @@ def run_cleanup_lighten(
     def _work() -> None:
         for session_name in sessions:
             local_path = config.get_local_session_path(session_name)
-            if upload_first:
-                upload_session(session_name)
-
-            reachable, unsynced = find_unsynced_local_files(config, session_name)
-            if not reachable:
+            pre_check = audit_session_sync(config, session_name)
+            if not pre_check.remote_reachable:
                 rprint(f"[red]{session_name}: remote unavailable. Skipping lighten.[/]")
                 continue
-            if unsynced:
+            if pre_check.mismatched_on_remote:
                 rprint(
-                    f"[red]{session_name}: {len(unsynced)} file(s) still missing on remote. "
+                    f"[red]{session_name}: {len(pre_check.mismatched_on_remote)} local file(s) "
+                    "differ in size/type from remote (`bnd up` does not overwrite existing "
+                    "remote files). Skipping lighten to avoid data loss.[/]"
+                )
+                continue
+
+            if upload_first and pre_check.missing_on_remote:
+                upload_session(session_name)
+
+            post_check = audit_session_sync(config, session_name)
+            if not post_check.remote_reachable:
+                rprint(f"[red]{session_name}: remote unavailable. Skipping lighten.[/]")
+                continue
+            if post_check.missing_on_remote or post_check.mismatched_on_remote:
+                n_bad = len(post_check.missing_on_remote) + len(post_check.mismatched_on_remote)
+                rprint(
+                    f"[red]{session_name}: {n_bad} file(s) still missing or mismatched on remote. "
                     "Skipping lighten to avoid data loss.[/]"
                 )
                 continue
