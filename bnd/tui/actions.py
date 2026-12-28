@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -46,14 +47,14 @@ class CleanupAudit:
 
     @property
     def unsynced_by_session(self) -> dict[str, list[Path]]:
-        combined: dict[str, list[Path]] = {}
-        for session in self.sessions:
-            files = self.missing_by_session.get(session, []) + self.mismatched_by_session.get(
-                session, []
+        return {
+            session: files
+            for session in self.sessions
+            if (
+                files := self.missing_by_session.get(session, [])
+                + self.mismatched_by_session.get(session, [])
             )
-            if files:
-                combined[session] = files
-        return combined
+        }
 
     @property
     def can_lighten(self) -> bool:
@@ -71,13 +72,8 @@ def extract_targets(
         return list(dict.fromkeys(selected))
     if highlighted is not None and highlighted.selectable and highlighted.target_name:
         return [highlighted.target_name]
-    session = current_session(rel_path)
-    if session is not None:
-        return [session]
-    animal = current_animal(rel_path)
-    if animal is not None:
-        return [animal]
-    return []
+    fallback = current_session(rel_path) or current_animal(rel_path)
+    return [fallback] if fallback is not None else []
 
 
 def _is_valid_session_dir(name: str, animal: str, datetime_pattern: str) -> bool:
@@ -94,27 +90,22 @@ def resolve_local_sessions_for_cleanup(config: Config, targets: list[str]) -> li
     """Expand animal/session targets into existing local sessions without crashing on stray dirs."""
     resolved: list[str] = []
     for target in targets:
-        if is_animal(target):
-            animal_dir = config.get_local_animal_path(target)
-            if not animal_dir.is_dir():
-                continue
-            try:
-                subdirs = sorted(
-                    e.name
-                    for e in os.scandir(animal_dir)
-                    if e.is_dir(follow_symlinks=False)
-                    and _is_valid_session_dir(e.name, target, config.datetime_pattern)
-                )
-            except OSError:
-                continue
-            resolved.extend(subdirs)
-        elif len(target) > 4:
-            session_dir = config.get_local_session_path(target)
-            try:
-                if session_dir.is_dir():
-                    resolved.append(target)
-            except OSError:
-                continue
+        try:
+            if is_animal(target):
+                animal_dir = config.get_local_animal_path(target)
+                if animal_dir.is_dir():
+                    resolved.extend(
+                        sorted(
+                            e.name
+                            for e in os.scandir(animal_dir)
+                            if e.is_dir(follow_symlinks=False)
+                            and _is_valid_session_dir(e.name, target, config.datetime_pattern)
+                        )
+                    )
+            elif len(target) > 4 and config.get_local_session_path(target).is_dir():
+                resolved.append(target)
+        except OSError:
+            continue
     return list(dict.fromkeys(resolved))
 
 
@@ -164,7 +155,7 @@ def _pause_before_return() -> None:
         pass
 
 
-def _run_safely(header: str, fn) -> None:
+def _run_safely(header: str, fn: Callable[[], None]) -> None:
     rprint(f"\n[bold cyan]=== {header} ===[/]\n")
     try:
         fn()
@@ -188,8 +179,7 @@ def run_download(
     do_video: bool = False,
 ) -> None:
     def _work() -> None:
-        sessions = resolve_sessions(targets, remote=True, fuzzy=True, config=config)
-        for session_name in sessions:
+        for session_name in resolve_sessions(targets, remote=True, fuzzy=True, config=config):
             download_session(session_name, file_extension, max_size_mb, do_video)
 
     _run_safely(f"bnd dl {' '.join(targets)}", _work)
@@ -202,8 +192,7 @@ def run_download_light(
     max_size_mb: float = 0.0,
 ) -> None:
     def _work() -> None:
-        sessions = resolve_sessions(targets, remote=True, fuzzy=True, config=config)
-        for session_name in sessions:
+        for session_name in resolve_sessions(targets, remote=True, fuzzy=True, config=config):
             download_session_light(session_name, max_size_mb)
 
     _run_safely(f"bnd dl-light {' '.join(targets)}", _work)
@@ -211,8 +200,7 @@ def run_download_light(
 
 def run_upload(config: Config, targets: list[str]) -> None:
     def _work() -> None:
-        sessions = resolve_sessions(targets, pick=last_session, config=config)
-        for session_name in sessions:
+        for session_name in resolve_sessions(targets, pick=last_session, config=config):
             upload_session(session_name)
 
     _run_safely(f"bnd up {' '.join(targets)}", _work)
@@ -232,33 +220,24 @@ def run_pipeline(
 
             for session_name in resolve_sessions(targets, config=config):
                 run_kilosort_on_session(config.get_local_session_path(session_name))
-        elif command == "to-nwb":
-            _check_processing_dependencies()
-            from ..pipeline.nwb import run_nwb_conversion
+            return
 
-            for session_name in resolve_sessions(targets, config=config):
-                run_nwb_conversion(
-                    config.get_local_session_path(session_name),
-                    kilosort_flag,
-                    custom_map,
-                )
-        elif command == "to-pyal":
-            _check_processing_dependencies()
-            from ..pipeline.pyaldata import run_pyaldata_conversion
-
-            for session_name in resolve_sessions(targets, config=config):
-                run_pyaldata_conversion(
-                    config.get_local_session_path(session_name),
-                    kilosort_flag,
-                    custom_map,
-                )
-        elif command == "ks":
-            _check_processing_dependencies()
+        _check_processing_dependencies()
+        if command == "ks":
             from ..pipeline.batch import run_kilosort_batch
 
             run_kilosort_batch(targets)
+            return
+
+        if command == "to-nwb":
+            from ..pipeline.nwb import run_nwb_conversion as convert
+        elif command == "to-pyal":
+            from ..pipeline.pyaldata import run_pyaldata_conversion as convert
         else:
             raise ValueError(f"Unknown pipeline command: {command}")
+
+        for session_name in resolve_sessions(targets, config=config):
+            convert(config.get_local_session_path(session_name), kilosort_flag, custom_map)
 
     _run_safely(f"bnd {command} {' '.join(targets)}", _work)
 
@@ -276,6 +255,46 @@ def run_cleanup_delete(config: Config, sessions: list[str]) -> None:
     _run_safely(f"Delete local copies ({len(sessions)} session(s))", _work)
 
 
+def _lighten_session(config: Config, session_name: str, *, upload_first: bool) -> None:
+    check = audit_session_sync(config, session_name)
+    if not check.remote_reachable:
+        rprint(f"[red]{session_name}: remote unavailable. Skipping lighten.[/]")
+        return
+    if check.mismatched_on_remote:
+        rprint(
+            f"[red]{session_name}: {len(check.mismatched_on_remote)} local file(s) "
+            "differ in size/type from remote (`bnd up` does not overwrite existing "
+            "remote files). Skipping lighten to avoid data loss.[/]"
+        )
+        return
+
+    if check.missing_on_remote:
+        if not upload_first:
+            rprint(
+                f"[red]{session_name}: {len(check.missing_on_remote)} file(s) missing on remote. "
+                "Skipping lighten to avoid data loss.[/]"
+            )
+            return
+        upload_session(session_name)
+        check = audit_session_sync(config, session_name)
+        if not check.remote_reachable:
+            rprint(f"[red]{session_name}: remote unavailable. Skipping lighten.[/]")
+            return
+        if check.missing_on_remote or check.mismatched_on_remote:
+            n_bad = len(check.missing_on_remote) + len(check.mismatched_on_remote)
+            rprint(
+                f"[red]{session_name}: {n_bad} file(s) still missing or mismatched on remote. "
+                "Skipping lighten to avoid data loss.[/]"
+            )
+            return
+
+    local_path = config.get_local_session_path(session_name)
+    if local_path.exists():
+        shutil.rmtree(local_path)
+    download_session_light(session_name, max_size_MB=0)
+    rprint(f"[green]Replaced {session_name} with light local copy.[/]")
+
+
 def run_cleanup_lighten(
     config: Config,
     sessions: list[str],
@@ -284,37 +303,6 @@ def run_cleanup_lighten(
 ) -> None:
     def _work() -> None:
         for session_name in sessions:
-            local_path = config.get_local_session_path(session_name)
-            pre_check = audit_session_sync(config, session_name)
-            if not pre_check.remote_reachable:
-                rprint(f"[red]{session_name}: remote unavailable. Skipping lighten.[/]")
-                continue
-            if pre_check.mismatched_on_remote:
-                rprint(
-                    f"[red]{session_name}: {len(pre_check.mismatched_on_remote)} local file(s) "
-                    "differ in size/type from remote (`bnd up` does not overwrite existing "
-                    "remote files). Skipping lighten to avoid data loss.[/]"
-                )
-                continue
-
-            if upload_first and pre_check.missing_on_remote:
-                upload_session(session_name)
-
-            post_check = audit_session_sync(config, session_name)
-            if not post_check.remote_reachable:
-                rprint(f"[red]{session_name}: remote unavailable. Skipping lighten.[/]")
-                continue
-            if post_check.missing_on_remote or post_check.mismatched_on_remote:
-                n_bad = len(post_check.missing_on_remote) + len(post_check.mismatched_on_remote)
-                rprint(
-                    f"[red]{session_name}: {n_bad} file(s) still missing or mismatched on remote. "
-                    "Skipping lighten to avoid data loss.[/]"
-                )
-                continue
-
-            if local_path.exists():
-                shutil.rmtree(local_path)
-            download_session_light(session_name, max_size_MB=0)
-            rprint(f"[green]Replaced {session_name} with light local copy.[/]")
+            _lighten_session(config, session_name, upload_first=upload_first)
 
     _run_safely(f"Lighten local copies ({len(sessions)} session(s))", _work)

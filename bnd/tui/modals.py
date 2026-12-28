@@ -14,10 +14,25 @@ from .actions import CleanupAudit
 from .scanner import format_size
 
 
-def _format_target_summary(targets: list[str]) -> str:
-    if len(targets) <= 4:
+def format_target_summary(targets: list[str], *, max_items: int = 4) -> str:
+    if len(targets) <= max_items:
         return ", ".join(targets)
-    return f"{', '.join(targets[:3])}, ... (+{len(targets) - 3} more)"
+    return f"{', '.join(targets[:max_items])}, ... (+{len(targets) - max_items} more)"
+
+
+def _parse_max_size_mb(raw: str) -> float | None:
+    try:
+        value = float(raw.strip() or "0")
+    except ValueError:
+        return None
+    return value if value >= 0 else None
+
+
+def _selected_radio_value(radio: RadioSet, prefix: str, default: str) -> str:
+    pressed = radio.pressed_button
+    if pressed is None or not pressed.id:
+        return default
+    return pressed.id.removeprefix(prefix)
 
 
 class DownloadOptionsModal(ModalScreen[dict[str, Any] | None]):
@@ -33,7 +48,7 @@ class DownloadOptionsModal(ModalScreen[dict[str, Any] | None]):
         with Vertical(classes="modal-box"):
             yield Static("Download (bnd dl)", classes="modal-title")
             yield Static(
-                f"Targets ({len(self.targets)}): {_format_target_summary(self.targets)}",
+                f"Targets ({len(self.targets)}): {format_target_summary(self.targets)}",
                 classes="modal-subtitle",
             )
             yield Checkbox("Include video files (-v)", value=False, id="dl-video")
@@ -55,20 +70,14 @@ class DownloadOptionsModal(ModalScreen[dict[str, Any] | None]):
         self.dismiss(None)
 
     def _submit(self) -> None:
-        raw_size = self.query_one("#dl-max-size", Input).value.strip() or "0"
-        try:
-            max_size_mb = float(raw_size)
-            if max_size_mb < 0:
-                raise ValueError("must be >= 0")
-        except ValueError:
+        max_size_mb = _parse_max_size_mb(self.query_one("#dl-max-size", Input).value)
+        if max_size_mb is None:
             self.query_one("#dl-error", Static).update("Max size must be a non-negative number.")
             return
-        ext = self.query_one("#dl-ext", Input).value.strip() or ".*"
-        do_video = self.query_one("#dl-video", Checkbox).value
         self.dismiss(
             {
-                "do_video": do_video,
-                "file_extension": ext,
+                "do_video": self.query_one("#dl-video", Checkbox).value,
+                "file_extension": self.query_one("#dl-ext", Input).value.strip() or ".*",
                 "max_size_mb": max_size_mb,
             }
         )
@@ -96,7 +105,7 @@ class DownloadLightModal(ModalScreen[dict[str, Any] | None]):
         with Vertical(classes="modal-box"):
             yield Static("Download Light (bnd dl-light)", classes="modal-title")
             yield Static(
-                f"Targets ({len(self.targets)}): {_format_target_summary(self.targets)}",
+                f"Targets ({len(self.targets)}): {format_target_summary(self.targets)}",
                 classes="modal-subtitle",
             )
             yield Static(
@@ -118,12 +127,8 @@ class DownloadLightModal(ModalScreen[dict[str, Any] | None]):
         self.dismiss(None)
 
     def _submit(self) -> None:
-        raw_size = self.query_one("#dl-light-max-size", Input).value.strip() or "0"
-        try:
-            max_size_mb = float(raw_size)
-            if max_size_mb < 0:
-                raise ValueError("must be >= 0")
-        except ValueError:
+        max_size_mb = _parse_max_size_mb(self.query_one("#dl-light-max-size", Input).value)
+        if max_size_mb is None:
             self.query_one("#dl-light-error", Static).update(
                 "Max size must be a non-negative number."
             )
@@ -153,7 +158,7 @@ class UploadConfirmModal(ModalScreen[bool]):
         with Vertical(classes="modal-box"):
             yield Static("Upload (bnd up)", classes="modal-title")
             yield Static(
-                f"Targets ({len(self.targets)}): {_format_target_summary(self.targets)}",
+                f"Targets ({len(self.targets)}): {format_target_summary(self.targets)}",
                 classes="modal-subtitle",
             )
             yield Static(
@@ -191,7 +196,7 @@ class PipelineModal(ModalScreen[dict[str, Any] | None]):
         with Vertical(classes="modal-box"):
             yield Static("Pipeline", classes="modal-title")
             yield Static(
-                f"Targets ({len(self.targets)}): {_format_target_summary(self.targets)}",
+                f"Targets ({len(self.targets)}): {format_target_summary(self.targets)}",
                 classes="modal-subtitle",
             )
             if not has_processing:
@@ -243,20 +248,16 @@ class PipelineModal(ModalScreen[dict[str, Any] | None]):
     def action_cancel(self) -> None:
         self.dismiss(None)
 
-    def _selected_command(self) -> str:
-        radio = self.query_one("#pipe-cmd", RadioSet)
-        pressed = radio.pressed_button
-        if pressed is None or not pressed.id:
-            return "ksort" if self.missing_deps else "to-pyal"
-        return pressed.id.removeprefix("cmd-")
-
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id != "confirm":
             self.dismiss(None)
             return
+        default_cmd = "ksort" if self.missing_deps else "to-pyal"
         self.dismiss(
             {
-                "command": self._selected_command(),
+                "command": _selected_radio_value(
+                    self.query_one("#pipe-cmd", RadioSet), "cmd-", default_cmd
+                ),
                 "kilosort_flag": self.query_one("#pipe-kilosort", Checkbox).value,
                 "custom_map": self.query_one("#pipe-custom-map", Checkbox).value,
             }
@@ -285,7 +286,7 @@ class CleanupModal(ModalScreen[dict[str, Any] | None]):
         with Vertical(classes="modal-box"):
             yield Static("Local Disk Cleanup", classes="modal-title")
             yield Static(
-                f"Local sessions ({len(audit.sessions)}): {_format_target_summary(audit.sessions)}\n"
+                f"Local sessions ({len(audit.sessions)}): {format_target_summary(audit.sessions)}\n"
                 f"Current local disk usage: {format_size(audit.total_bytes)}",
                 classes="modal-subtitle",
             )
@@ -312,12 +313,13 @@ class CleanupModal(ModalScreen[dict[str, Any] | None]):
                         classes="modal-ok",
                     )
 
-            if not audit.remote_reachable:
-                lighten_note = " (remote offline)"
-            elif audit.total_mismatched > 0:
-                lighten_note = " (blocked: remote mismatch)"
-            else:
-                lighten_note = ""
+            lighten_note = (
+                " (remote offline)"
+                if not audit.remote_reachable
+                else " (blocked: remote mismatch)"
+                if audit.total_mismatched > 0
+                else ""
+            )
 
             with RadioSet(id="clean-mode"):
                 yield RadioButton(
@@ -355,17 +357,12 @@ class CleanupModal(ModalScreen[dict[str, Any] | None]):
         self._sync_confirm_visibility()
 
     def _selected_mode(self) -> str:
-        radio = self.query_one("#clean-mode", RadioSet)
-        pressed = radio.pressed_button
-        if pressed is None or not pressed.id:
-            return "lighten" if self.audit.can_lighten else "delete"
-        return pressed.id.removeprefix("mode-")
+        default = "lighten" if self.audit.can_lighten else "delete"
+        return _selected_radio_value(self.query_one("#clean-mode", RadioSet), "mode-", default)
 
     def _sync_confirm_visibility(self) -> None:
-        if not self._needs_typed_confirm_for_delete:
-            return
-        row = self.query_one("#typed-confirm-row")
-        row.display = self._selected_mode() == "delete"
+        if self._needs_typed_confirm_for_delete:
+            self.query_one("#typed-confirm-row").display = self._selected_mode() == "delete"
 
     def on_radio_set_changed(self, event: RadioSet.Changed) -> None:
         self._sync_confirm_visibility()
