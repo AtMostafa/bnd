@@ -13,6 +13,7 @@ from bnd.cli import app as cli_app
 from bnd.config import Config
 from bnd.tui.actions import (
     audit_local_cleanup,
+    copy_to_clipboard,
     extract_targets,
     run_cleanup_delete,
     run_cleanup_lighten,
@@ -206,6 +207,76 @@ def test_run_cleanup_lighten_refuses_unsynced_without_upload(rich_config):
         run_cleanup_lighten(rich_config, [A2], upload_first=False)
     dl_light.assert_not_called()
     assert (rich_config.get_local_session_path(A2) / "unsynced.txt").exists()
+
+
+def test_copy_to_clipboard_ssh_uses_osc52_and_tmux_passthrough(monkeypatch):
+    monkeypatch.setenv("SSH_CONNECTION", "1.2.3.4 5678 5.6.7.8 22")
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setenv("TMUX", "/tmp/tmux-1000/default,123,0")
+
+    written: list[str] = []
+
+    class FakeDriver:
+        def write(self, data: str) -> None:
+            written.append(data)
+
+        def flush(self) -> None:
+            pass
+
+    class FakeApp:
+        _driver = FakeDriver()
+        _clipboard = ""
+
+    with patch("bnd.tui.actions._run_clipboard_cmd", return_value=False) as run_cmd:
+        ok, via = copy_to_clipboard("M001_2024_01_01_10_00", app=FakeApp())
+
+    assert ok is True
+    assert via == "OSC 52"
+    # Should never try xclip over SSH; only tmux load-buffer is allowed
+    assert all(c.args[0][0] == "tmux" for c in run_cmd.call_args_list)
+    assert len(written) == 1
+    assert written[0].startswith("\x1bPtmux;\x1b\x1b]52;c;")
+    assert written[0].endswith("\a\x1b\\")
+
+
+def test_copy_to_clipboard_macos_pbcopy_and_osascript_fallback(monkeypatch):
+    for var in ("SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT", "TMUX"):
+        monkeypatch.delenv(var, raising=False)
+
+    with (
+        patch("bnd.tui.actions.platform.system", return_value="Darwin"),
+        patch("bnd.tui.actions._run_clipboard_cmd", side_effect=[False, True]) as run_cmd,
+    ):
+        ok, via = copy_to_clipboard("M001_2024_01_01_10_00 M001_2024_02_01_10_00")
+
+    assert ok is True
+    assert via == "osascript"
+    assert run_cmd.call_args_list[0].args[0] == ["pbcopy"]
+    assert run_cmd.call_args_list[1].args[0][0] == "osascript"
+
+
+def test_tui_shared_selection_persists_across_tab_for_copy(rich_config):
+    async def scenario():
+        app = BndApp(rich_config)
+        copied: list[str] = []
+        with patch(
+            "bnd.tui.app.copy_to_clipboard",
+            side_effect=lambda text, app=None: (copied.append(text) or (True, "pbcopy")),
+        ):
+            async with app.run_test(size=(120, 36)) as pilot:
+                await _wait_for_workers(pilot, app)
+                await pilot.press("l")
+                await _wait_for_workers(pilot, app)
+                # Select A1 and A2 in Remote pane, switch to Local pane, then press y
+                await pilot.press("tab", "j", "space", "space")
+                assert app.selected_targets == [A1, A2]
+                await pilot.press("tab")
+                assert app.active_side == "local"
+                await pilot.press("y")
+                await pilot.pause()
+                assert copied == [f"{A1} {A2}"]
+
+    asyncio.run(scenario())
 
 
 # ---------------------------- CLI bare invocation ----------------------------

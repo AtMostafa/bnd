@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import os
 import platform
 import shutil
 import subprocess
@@ -93,35 +95,126 @@ def audit_local_cleanup(config: Config, targets: list[str]) -> CleanupAudit:
     )
 
 
-def copy_to_clipboard(text: str, app: Any = None) -> tuple[bool, str]:
-    """Copy `text` to the system clipboard, falling back to Textual's OSC 52 helper."""
-    system = platform.system()
-    candidates: list[list[str]] = []
-    if system == "Darwin":
-        candidates.append(["pbcopy"])
-    elif system == "Windows":
-        candidates.append(["clip"])
+def _is_ssh_session() -> bool:
+    return bool(
+        os.environ.get("SSH_CONNECTION")
+        or os.environ.get("SSH_TTY")
+        or os.environ.get("SSH_CLIENT")
+    )
+
+
+def _run_clipboard_cmd(
+    cmd: list[str],
+    text: str,
+    *,
+    env: dict[str, str] | None = None,
+    as_bytes: bool = True,
+) -> bool:
+    if shutil.which(cmd[0]) is None:
+        return False
+    try:
+        if as_bytes:
+            subprocess.run(
+                cmd,
+                input=text.encode("utf-8"),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=True,
+                timeout=3,
+                env=env,
+            )
+        else:
+            subprocess.run(
+                cmd,
+                input=text,
+                text=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=True,
+                timeout=3,
+                env=env,
+            )
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _send_osc52(text: str, app: Any = None) -> bool:
+    """Send an OSC 52 clipboard sequence (with tmux/screen passthrough when needed)."""
+    b64 = base64.b64encode(text.encode("utf-8")).decode("ascii")
+    if os.environ.get("TMUX"):
+        seq = f"\x1bPtmux;\x1b\x1b]52;c;{b64}\a\x1b\\"
+    elif os.environ.get("STY"):
+        seq = f"\x1bP\x1b]52;c;{b64}\a\x1b\\"
     else:
-        candidates.extend(
+        seq = f"\x1b]52;c;{b64}\a"
+
+    if app is not None:
+        driver = getattr(app, "_driver", None)
+        if driver is not None:
+            driver.write(seq)
+            if hasattr(driver, "flush"):
+                driver.flush()
+            app._clipboard = text
+            return True
+        if hasattr(app, "copy_to_clipboard"):
+            app.copy_to_clipboard(text)
+            return True
+    return False
+
+
+def copy_to_clipboard(text: str, app: Any = None) -> tuple[bool, str]:
+    """Copy `text` to the user's clipboard across local macOS/Linux/Windows, tmux, and SSH."""
+    if _is_ssh_session():
+        tmux_ok = False
+        if os.environ.get("TMUX"):
+            tmux_ok = _run_clipboard_cmd(["tmux", "load-buffer", "-w", "-"], text)
+        osc_ok = _send_osc52(text, app=app)
+        if osc_ok or tmux_ok:
+            return (True, "OSC 52")
+        return (False, "no terminal clipboard available over SSH")
+
+    system = platform.system()
+    if system == "Darwin":
+        env = {**os.environ, "LANG": os.environ.get("LANG") or "en_US.UTF-8"}
+        if _run_clipboard_cmd(["pbcopy"], text, env=env):
+            return (True, "pbcopy")
+        if _run_clipboard_cmd(
             [
-                ["wl-copy"],
-                ["xclip", "-selection", "clipboard"],
-                ["xsel", "--clipboard", "--input"],
-            ]
-        )
+                "osascript",
+                "-e",
+                "on run argv",
+                "-e",
+                "set the clipboard to item 1 of argv",
+                "-e",
+                "end run",
+                "--",
+                text,
+            ],
+            "",
+            env=env,
+        ):
+            return (True, "osascript")
+    elif system == "Windows":
+        if _run_clipboard_cmd(["clip"], text, as_bytes=False):
+            return (True, "clip")
+    else:
+        candidates: list[list[str]] = []
+        if os.environ.get("WAYLAND_DISPLAY"):
+            candidates.append(["wl-copy"])
+        if os.environ.get("DISPLAY"):
+            candidates.extend(
+                [
+                    ["xclip", "-selection", "clipboard"],
+                    ["xsel", "--clipboard", "--input"],
+                ]
+            )
+        for cmd in candidates:
+            if _run_clipboard_cmd(cmd, text):
+                return (True, cmd[0])
 
-    for cmd in candidates:
-        if shutil.which(cmd[0]) is None:
-            continue
-        try:
-            subprocess.run(cmd, input=text, text=True, check=True)
-            return (True, cmd[0])
-        except (OSError, subprocess.SubprocessError):
-            continue
-
-    if app is not None and hasattr(app, "copy_to_clipboard"):
-        app.copy_to_clipboard(text)
-        return (True, "terminal clipboard")
+    if _send_osc52(text, app=app):
+        return (True, "OSC 52")
 
     return (False, "no clipboard tool found")
 

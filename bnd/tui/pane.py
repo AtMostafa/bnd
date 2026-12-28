@@ -69,6 +69,7 @@ class DataPane(Vertical):
         root_raw: Path,
         counterpart_raw: Path,
         datetime_pattern: str = "%Y_%m_%d_%H_%M",
+        selected_targets: list[str] | None = None,
         id: str | None = None,
     ) -> None:
         super().__init__(id=id)
@@ -82,7 +83,9 @@ class DataPane(Vertical):
         self.status: str = "ok"
         self.all_entries: list[BrowserEntry] = []
         self.visible_entries: list[BrowserEntry] = []
-        self.selected_targets: list[str] = []
+        self.selected_targets: list[str] = (
+            selected_targets if selected_targets is not None else []
+        )
         self.filter_text: str = ""
 
         self.size_cache: dict[Path, int] = {}
@@ -443,17 +446,17 @@ class DataPane(Vertical):
             for name in selectable:
                 if name not in self.selected_targets:
                     self.selected_targets.append(name)
-        self._refresh_selection_column()
+        self.refresh_selection_column()
         self.post_message(self.SelectionChanged(self))
 
     def clear_selections(self) -> None:
         if not self.selected_targets:
             return
         self.selected_targets.clear()
-        self._refresh_selection_column()
+        self.refresh_selection_column()
         self.post_message(self.SelectionChanged(self))
 
-    def _refresh_selection_column(self) -> None:
+    def refresh_selection_column(self) -> None:
         for idx, entry in enumerate(self.visible_entries):
             try:
                 self.table.update_cell(f"row-{idx}", "sel", self._format_sel_cell(entry))

@@ -77,6 +77,7 @@ class BndApp(App[None]):
         self.config = config
         self.rel_path: Path = Path(".")
         self.active_side: str = "local"
+        self.selected_targets: list[str] = []
 
     def compose(self) -> ComposeResult:
         yield Static("", id="top-bar")
@@ -86,6 +87,7 @@ class BndApp(App[None]):
                 root_raw=self.config.LOCAL_PATH / "raw",
                 counterpart_raw=self.config.REMOTE_PATH / "raw",
                 datetime_pattern=self.config.datetime_pattern,
+                selected_targets=self.selected_targets,
                 id="local-pane",
             )
             yield DataPane(
@@ -93,6 +95,7 @@ class BndApp(App[None]):
                 root_raw=self.config.REMOTE_PATH / "raw",
                 counterpart_raw=self.config.LOCAL_PATH / "raw",
                 datetime_pattern=self.config.datetime_pattern,
+                selected_targets=self.selected_targets,
                 id="remote-pane",
             )
         yield Static("", id="selection-bar")
@@ -173,6 +176,8 @@ class BndApp(App[None]):
         self._open_preview(message.path)
 
     def on_data_pane_selection_changed(self, message: DataPane.SelectionChanged) -> None:
+        other = self.remote_pane if message.pane.is_local else self.local_pane
+        other.refresh_selection_column()
         self._update_bars()
 
     def on_data_pane_pane_focused(self, message: DataPane.PaneFocused) -> None:
