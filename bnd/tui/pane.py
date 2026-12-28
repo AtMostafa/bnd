@@ -25,7 +25,15 @@ from .scanner import (
 
 
 class _BrowserTable(DataTable):
-    """DataTable where Left/Right arrows navigate parent/child folders like nnn."""
+    """DataTable with nnn-style folder navigation and wrap-around vertical movement."""
+
+    def action_cursor_up(self) -> None:
+        if isinstance(self.parent, DataPane):
+            self.parent.move_cursor_delta(-1)
+
+    def action_cursor_down(self) -> None:
+        if isinstance(self.parent, DataPane):
+            self.parent.move_cursor_delta(1)
 
     def action_cursor_left(self) -> None:
         if isinstance(self.parent, DataPane):
@@ -396,7 +404,7 @@ class DataPane(Vertical):
     def move_cursor_delta(self, delta: int) -> None:
         if self.table.row_count == 0:
             return
-        new_row = max(0, min(self.table.row_count - 1, self.table.cursor_row + delta))
+        new_row = (self.table.cursor_row + delta) % self.table.row_count
         self.table.move_cursor(row=new_row)
         self.post_message(self.SelectionChanged(self))
 

@@ -257,6 +257,38 @@ def test_launch_tui_prints_returned_output(rich_config, capsys):
     assert capsys.readouterr().out == f"{A1} {A2}\n"
 
 
+def test_tui_cursor_wraps_around_in_local_and_remote(rich_config):
+    async def scenario():
+        app = BndApp(rich_config)
+        async with app.run_test(size=(120, 36)) as pilot:
+            await _wait_for_workers(pilot, app)
+
+            # Local pane: M001, M002, M003, R001
+            assert app.local_pane.highlighted_entry().name == "M001"
+            await pilot.press("k")
+            assert app.local_pane.highlighted_entry().name == "R001"
+            await pilot.press("j")
+            assert app.local_pane.highlighted_entry().name == "M001"
+            await pilot.press("up")
+            assert app.local_pane.highlighted_entry().name == "R001"
+            await pilot.press("down")
+            assert app.local_pane.highlighted_entry().name == "M001"
+
+            # Remote pane: M001, M002, R001
+            await pilot.press("tab")
+            assert app.remote_pane.highlighted_entry().name == "M001"
+            await pilot.press("k")
+            assert app.remote_pane.highlighted_entry().name == "R001"
+            await pilot.press("j")
+            assert app.remote_pane.highlighted_entry().name == "M001"
+            await pilot.press("up")
+            assert app.remote_pane.highlighted_entry().name == "R001"
+            await pilot.press("down")
+            assert app.remote_pane.highlighted_entry().name == "M001"
+
+    asyncio.run(scenario())
+
+
 # ---------------------------- CLI bare invocation ----------------------------
 
 
