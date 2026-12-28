@@ -24,7 +24,7 @@ jobs:
 
       - name: Install base package and pytest (without processing extra)
         run: |
-          uv venv
+          uv venv --clear
           uv pip install . pytest
 
       - name: Run tests on lightweight base install
@@ -48,7 +48,7 @@ jobs:
 
       - name: Install processing and dev dependencies (fresh resolution)
         run: |
-          uv venv
+          uv venv --clear
           uv pip install ".[dev]"
 
       - name: Run test suite
